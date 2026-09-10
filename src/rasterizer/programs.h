@@ -122,8 +122,15 @@ struct Lambertian {
 		//  --> 'lod' is \lambda_base from equation (3.17)
 		// reading onward, you will discover that \rho can be computed in a number of ways
 		//  it is up to you to select one that makes sense in this context
+		float du_dx = fdx_texcoord.x * wh.x;
+		float dv_dx = fdx_texcoord.y * wh.y;
 
-		float lod = 0.0f; //<-- replace this line
+		float du_dy = fdy_texcoord.x * wh.x;
+		float dv_dy = fdy_texcoord.y * wh.y;
+		float length_x = std::sqrt(du_dx * du_dx + dv_dx * dv_dx);
+		float length_y = std::sqrt(du_dy * du_dy + dv_dy * dv_dy);
+		float L = std::max(length_x, length_y);
+		float lod = std::log2(std::max(L, 1.0f));
 		//-----
 
 		Vec3 normal = fa_normal.unit();

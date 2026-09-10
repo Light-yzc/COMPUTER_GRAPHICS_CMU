@@ -23,7 +23,7 @@ void Pipeline<primitive_type, Program, flags>::run(std::vector<Vertex> const& ve
 	//   	 around some subset of the code.
 	// 		 You will also need to transform the input and output of the rasterize_* functions to
 	// 	     account for the fact they deal with pixels centered at (0.5,0.5).
-
+	std::vector< Vec3 > const &samples = framebuffer.sample_pattern.centers_and_weights;
 	std::vector<ShadedVertex> shaded_vertices;
 	shaded_vertices.reserve(vertices.size());
 
@@ -90,102 +90,120 @@ void Pipeline<primitive_type, Program, flags>::run(std::vector<Vertex> const& ve
 	//--------------------------
 	// rasterize primitives:
 
-	std::vector<Fragment> fragments;
-
-	// helper used to put output of rasterization functions into fragments:
-	auto emit_fragment = [&](Fragment const& f) { fragments.emplace_back(f); };
-
-	// actually do rasterization:
-	if constexpr (primitive_type == PrimitiveType::Lines) {
-		for (uint32_t i = 0; i + 1 < clipped_vertices.size(); i += 2) {
-			rasterize_line(clipped_vertices[i], clipped_vertices[i + 1], emit_fragment);
-		}
-	} else if constexpr (primitive_type == PrimitiveType::Triangles) {
-		for (uint32_t i = 0; i + 2 < clipped_vertices.size(); i += 3) {
-			rasterize_triangle(clipped_vertices[i], clipped_vertices[i + 1], clipped_vertices[i + 2], emit_fragment);
-		}
-	} else {
-		static_assert(primitive_type == PrimitiveType::Lines, "Unsupported primitive type.");
-	}
-
-	//--------------------------
-	// depth test + shade + blend fragments:
-	uint32_t out_of_range = 0; // check if rasterization produced fragments outside framebuffer 
-							   // (indicates something is wrong with clipping)
-	for (auto const& f : fragments) {
-
-		// fragment location (in pixels):
-		int32_t x = (int32_t)std::floor(f.fb_position.x);
-		int32_t y = (int32_t)std::floor(f.fb_position.y);
-
-		// if clipping is working properly, this condition shouldn't be needed;
-		// however, it prevents crashes while you are working on your clipping functions,
-		// so we suggest leaving it in place:
-		if (x < 0 || (uint32_t)x >= framebuffer.width || 
-		    y < 0 || (uint32_t)y >= framebuffer.height) {
-			++out_of_range;
-			continue;
+	for (uint32_t s = 0; s < samples.size(); ++s) {
+		// Move this sample location to the center expected by rasterize_*.
+		Vec3 offset{0.5f - samples[s].x, 0.5f - samples[s].y, 0.0f};
+		auto sample_vertices = clipped_vertices;
+		for (auto& vertex : sample_vertices) {
+			vertex.fb_position += offset;
 		}
 
-		// local names that refer to destination sample in framebuffer:
-		float& fb_depth = framebuffer.depth_at(x, y, 0);
-		Spectrum& fb_color = framebuffer.color_at(x, y, 0);
+		std::vector<Fragment> fragments;
 
+		// helper used to put output of rasterization functions into fragments:
+		auto emit_fragment = [&](Fragment const& f) {
+			Fragment restored = f;
+			restored.fb_position -= offset;
+			fragments.emplace_back(restored);
+		};
 
-		// depth test:
-		if constexpr ((flags & PipelineMask_Depth) == Pipeline_Depth_Always) {
-			// "Always" means the depth test always passes.
-		} else if constexpr ((flags & PipelineMask_Depth) == Pipeline_Depth_Never) {
-			// "Never" means the depth test never passes.
-			continue; //discard this fragment
-		} else if constexpr ((flags & PipelineMask_Depth) == Pipeline_Depth_Less) {
-			// "Less" means the depth test passes when the new fragment has depth less than the stored depth.
-			// A1T4: Depth_Less
-			// TODO: implement depth test! We want to only emit fragments that have a depth less than the stored depth, hence "Depth_Less".
+		// actually do rasterization:
+		if constexpr (primitive_type == PrimitiveType::Lines) {
+			for (uint32_t i = 0; i + 1 < clipped_vertices.size(); i += 2) {
+				rasterize_line(sample_vertices[i], sample_vertices[i + 1], emit_fragment);
+			}
+		} else if constexpr (primitive_type == PrimitiveType::Triangles) {
+			for (uint32_t i = 0; i + 2 < clipped_vertices.size(); i += 3) {
+				rasterize_triangle(sample_vertices[i], sample_vertices[i + 1], sample_vertices[i + 2], emit_fragment);
+			}
 		} else {
-			static_assert((flags & PipelineMask_Depth) <= Pipeline_Depth_Always, "Unknown depth test flag.");
+			static_assert(primitive_type == PrimitiveType::Lines, "Unsupported primitive type.");
 		}
 
-		// if depth test passes, and depth writes aren't disabled, write depth to depth buffer:
-		if constexpr (!(flags & Pipeline_DepthWriteDisableBit)) {
-			fb_depth = f.fb_position.z;
-		}
+		//--------------------------
+		// depth test + shade + blend fragments:
+		uint32_t out_of_range = 0; // check if rasterization produced fragments outside framebuffer 
+								   // (indicates something is wrong with clipping)
+		for (auto const& f : fragments) {
 
-		// shade fragment:
-		ShadedFragment sf;
-		sf.fb_position = f.fb_position;
-		Program::shade_fragment(parameters, f.attributes, f.derivatives, &sf.color, &sf.opacity);
+			// fragment location (in pixels):
+			int32_t x = (int32_t)std::floor(f.fb_position.x);
+			int32_t y = (int32_t)std::floor(f.fb_position.y);
 
-		// write color to framebuffer if color writes aren't disabled:
-		if constexpr (!(flags & Pipeline_ColorWriteDisableBit)) {
-			// blend fragment:
-			if constexpr ((flags & PipelineMask_Blend) == Pipeline_Blend_Replace) {
-				fb_color = sf.color;
-			} else if constexpr ((flags & PipelineMask_Blend) == Pipeline_Blend_Add) {
-				// A1T4: Blend_Add
-				// TODO: framebuffer color should have fragment color multiplied by fragment opacity added to it.
-				fb_color = sf.color; //<-- replace this line
-			} else if constexpr ((flags & PipelineMask_Blend) == Pipeline_Blend_Over) {
-				// A1T4: Blend_Over
-				// TODO: set framebuffer color to the result of "over" blending (also called "alpha blending") the fragment color over the framebuffer color, using the fragment's opacity
-				// 		 You may assume that the framebuffer color has its alpha premultiplied already, and you just want to compute the resulting composite color
-				fb_color = sf.color; //<-- replace this line
+			// if clipping is working properly, this condition shouldn't be needed;
+			// however, it prevents crashes while you are working on your clipping functions,
+			// so we suggest leaving it in place:
+			if (x < 0 || (uint32_t)x >= framebuffer.width || 
+			    y < 0 || (uint32_t)y >= framebuffer.height) {
+				++out_of_range;
+				continue;
+			}
+
+			// local names that refer to destination sample in framebuffer:
+			float& fb_depth = framebuffer.depth_at(x, y, s);
+			Spectrum& fb_color = framebuffer.color_at(x, y, s);
+
+
+			// depth test:
+			if constexpr ((flags & PipelineMask_Depth) == Pipeline_Depth_Always) {
+				// "Always" means the depth test always passes.
+			} else if constexpr ((flags & PipelineMask_Depth) == Pipeline_Depth_Never) {
+				// "Never" means the depth test never passes.
+				continue; //discard this fragment
+			} else if constexpr ((flags & PipelineMask_Depth) == Pipeline_Depth_Less) {
+				// "Less" means the depth test passes when the new fragment has depth less than the stored depth.
+				// A1T4: Depth_Less
+				// TODO: implement depth test! We want to only emit fragments that have a depth less than the stored depth, hence "Depth_Less".
+				if(f.fb_position.z >= fb_depth) {
+					continue;
+				}
 			} else {
-				static_assert((flags & PipelineMask_Blend) <= Pipeline_Blend_Over, "Unknown blending flag.");
+				static_assert((flags & PipelineMask_Depth) <= Pipeline_Depth_Always, "Unknown depth test flag.");
+			}
+
+			// if depth test passes, and depth writes aren't disabled, write depth to depth buffer:
+			if constexpr (!(flags & Pipeline_DepthWriteDisableBit)) {
+				fb_depth = f.fb_position.z;
+			}
+
+			// shade fragment:
+			ShadedFragment sf;
+			sf.fb_position = f.fb_position;
+			Program::shade_fragment(parameters, f.attributes, f.derivatives, &sf.color, &sf.opacity);
+
+			// write color to framebuffer if color writes aren't disabled:
+			if constexpr (!(flags & Pipeline_ColorWriteDisableBit)) {
+				// blend fragment:
+				if constexpr ((flags & PipelineMask_Blend) == Pipeline_Blend_Replace) {
+					fb_color = sf.color;
+				} else if constexpr ((flags & PipelineMask_Blend) == Pipeline_Blend_Add) {
+					// A1T4: Blend_Add
+					// TODO: framebuffer color should have fragment color multiplied by fragment opacity added to it.
+					// fb_color = sf.color; //<-- replace this line
+					fb_color = sf.color * sf.opacity + fb_color;
+				} else if constexpr ((flags & PipelineMask_Blend) == Pipeline_Blend_Over) {
+					// A1T4: Blend_Over
+					// TODO: set framebuffer color to the result of "over" blending (also called "alpha blending") the fragment color over the framebuffer color, using the fragment's opacity
+					// 		 You may assume that the framebuffer color has its alpha premultiplied already, and you just want to compute the resulting composite color
+					// fb_color = sf.color; //<-- replace this line
+					fb_color = sf.color * sf.opacity + fb_color * (1 - sf.opacity);
+				} else {
+					static_assert((flags & PipelineMask_Blend) <= Pipeline_Blend_Over, "Unknown blending flag.");
+				}
 			}
 		}
-	}
-	if (out_of_range > 0) {
-		if constexpr (primitive_type == PrimitiveType::Lines) {
-			warn("Produced %d fragments outside framebuffer; this indicates something is likely "
-			     "wrong with the clip_line function.",
-			     out_of_range);
-		} else if constexpr (primitive_type == PrimitiveType::Triangles) {
-			warn("Produced %d fragments outside framebuffer; this indicates something is likely "
-			     "wrong with the clip_triangle function.",
-			     out_of_range);
+		if (out_of_range > 0) {
+			if constexpr (primitive_type == PrimitiveType::Lines) {
+				warn("Produced %d fragments outside framebuffer; this indicates something is likely "
+				     "wrong with the clip_line function.",
+				     out_of_range);
+			} else if constexpr (primitive_type == PrimitiveType::Triangles) {
+				warn("Produced %d fragments outside framebuffer; this indicates something is likely "
+				     "wrong with the clip_triangle function.",
+				     out_of_range);
+			}
 		}
-	}
+	} // sample loop
 }
 
 // -------------------------------------------------------------------------
@@ -361,13 +379,60 @@ void Pipeline<p, P, flags>::rasterize_line(
 	// this function!
 	// The OpenGL specification section 3.5 may also come in handy.
 
-	{ // As a placeholder, draw a point in the middle of the line:
-		//(remove this code once you have a real implementation)
-		Fragment mid;
-		mid.fb_position = (va.fb_position + vb.fb_position) / 2.0f;
-		mid.attributes = va.attributes;
-		mid.derivatives.fill(Vec2(0.0f, 0.0f));
-		emit_fragment(mid);
+	float dx = vb.fb_position.x - va.fb_position.x;
+	float dy = vb.fb_position.y - va.fb_position.y;
+
+	// Take several samples per pixel while walking from va to vb.
+	float length = std::max(std::abs(dx), std::abs(dy));
+	int32_t steps = std::max(1, int32_t(std::ceil(length * 32.0f)));
+
+	bool in_diamond = false;
+	int32_t diamond_x = 0;
+	int32_t diamond_y = 0;
+	float last_inside_t = 0.0f;
+
+	for (int32_t i = 0; i <= steps; ++i) {
+		float t = float(i) / float(steps);
+		float px = va.fb_position.x + t * dx;
+		float py = va.fb_position.y + t * dy;
+
+		// If we were inside a diamond, check whether this step left it.
+		if (in_diamond) {
+			float center_x = float(diamond_x) + 0.5f;
+			float center_y = float(diamond_y) + 0.5f;
+			bool still_inside =
+				std::abs(px - center_x) + std::abs(py - center_y) < 0.5f;
+
+			if (still_inside) {
+				last_inside_t = t;
+				continue;
+			}
+
+			Fragment frag;
+			frag.fb_position = Vec3{
+				center_x,
+				center_y,
+				va.fb_position.z
+					+ last_inside_t * (vb.fb_position.z - va.fb_position.z)
+			};
+			frag.attributes = va.attributes;
+			frag.derivatives.fill(Vec2(0.0f, 0.0f));
+			emit_fragment(frag);
+			in_diamond = false;
+		}
+
+		// The point can only be inside the diamond belonging to its pixel.
+		int32_t pixel_x = int32_t(std::floor(px));
+		int32_t pixel_y = int32_t(std::floor(py));
+		float center_x = float(pixel_x) + 0.5f;
+		float center_y = float(pixel_y) + 0.5f;
+
+		if (std::abs(px - center_x) + std::abs(py - center_y) < 0.5f) {
+			in_diamond = true;
+			diamond_x = pixel_x;
+			diamond_y = pixel_y;
+			last_inside_t = t;
+		}
 	}
 
 }
@@ -417,29 +482,260 @@ void Pipeline<p, P, flags>::rasterize_triangle(
 	//  same code paths. Be aware, however, that all of them need to remain working!
 	//  (e.g., if you break Flat while implementing Correct, you won't get points
 	//   for Flat.)
+	// Shared geometry must be declared before the lambda that uses it.
+	auto edge = [](Vec2 const& a, Vec2 const& b, Vec2 const& point) {
+		return (b.x - a.x) * (point.y - a.y)
+			- (b.y - a.y) * (point.x - a.x);
+	};
+	Vec2 a = va.fb_position.xy();
+	Vec2 b = vb.fb_position.xy();
+	Vec2 c = vc.fb_position.xy();
+	float area = edge(a, b, c);
+	if (area == 0.0f) return;
+
+	[[maybe_unused]] auto attribute_at = [&](Vec2 const& point, size_t i) {
+    // 1. 计算 point 在三角形中的重心权重
+    float wa = edge(b, c, point) / area;
+    float wb = edge(c, a, point) / area;
+    float wc = edge(a, b, point) / area;
+
+    // 2. 根据当前模式计算第 i 个属性
+    if constexpr ((flags & PipelineMask_Interp) == Pipeline_Interp_Correct) {
+        float numerator =
+              wa * va.attributes[i] * va.inv_w
+            + wb * vb.attributes[i] * vb.inv_w
+            + wc * vc.attributes[i] * vc.inv_w;
+
+        float denominator =
+              wa * va.inv_w
+            + wb * vb.inv_w
+            + wc * vc.inv_w;
+
+        return numerator / denominator;
+    } else {
+        return wa * va.attributes[i]
+             + wb * vb.attributes[i]
+             + wc * vc.attributes[i];
+    }
+};
 	if constexpr ((flags & PipelineMask_Interp) == Pipeline_Interp_Flat) {
 		// A1T3: flat triangles
 		// TODO: rasterize triangle (see block comment above this function).
 
 		// As a placeholder, here's code that draws some lines:
 		//(remove this and replace it with a real solution)
-		Pipeline<PrimitiveType::Lines, P, flags>::rasterize_line(va, vb, emit_fragment);
-		Pipeline<PrimitiveType::Lines, P, flags>::rasterize_line(vb, vc, emit_fragment);
-		Pipeline<PrimitiveType::Lines, P, flags>::rasterize_line(vc, va, emit_fragment);
+		// Pipeline<PrimitiveType::Lines, P, flags>::rasterize_line(va, vb, emit_fragment);
+		// Pipeline<PrimitiveType::Lines, P, flags>::rasterize_line(vb, vc, emit_fragment);
+		// Pipeline<PrimitiveType::Lines, P, flags>::rasterize_line(vc, va, emit_fragment);
+		int min_x = int(std::floor(std::min({a.x, b.x, c.x})));
+		int max_x = int(std::ceil (std::max({a.x, b.x, c.x})));
+		float winding = area > 0.0f ? 1 : -1;
+		int min_y = int(std::floor(std::min({a.y, b.y, c.y})));
+		int max_y = int(std::ceil (std::max({a.y, b.y, c.y})));
+		auto is_top_left = [winding](Vec2 const& start, Vec2 const& end) {
+			float dx = winding * (end.x - start.x);
+			float dy = winding * (end.y - start.y);
+
+			return dy < 0.0f                  // 左边
+				|| (dy == 0.0f && dx < 0.0f); // 顶边
+		};
+
+		bool include_ab = is_top_left(a, b);
+		bool include_bc = is_top_left(b, c);
+		bool include_ca = is_top_left(c, a);
+		for(int x = min_x; x < max_x; x++){
+			for (int y = min_y; y < max_y; y++){
+				Vec2 center{
+					float(x) + 0.5f,
+					float(y) + 0.5f
+				};
+				float e0 = edge(a, b, center);
+				float e1 = edge(b, c, center);
+				float e2 = edge(c, a, center);
+				// 保留原来的 e0、e1、e2，后面插值还要用。
+				// s 的正数统一表示内侧。
+				float s0 = winding * e0;
+				float s1 = winding * e1;
+				float s2 = winding * e2;
+
+				bool pass_ab = s0 > 0.0f || (s0 == 0.0f && include_ab);
+				bool pass_bc = s1 > 0.0f || (s1 == 0.0f && include_bc);
+				bool pass_ca = s2 > 0.0f || (s2 == 0.0f && include_ca);
+
+				bool inside = pass_ab && pass_bc && pass_ca;
+				if (inside){
+					Fragment frag;
+					frag.fb_position.x = center.x;
+					frag.fb_position.y = center.y;
+					frag.attributes = va.attributes;
+					frag.derivatives.fill(Vec2(0.0f, 0.0f));
+					float weight_a = e1 / area; // edge(b, c, p)
+					float weight_b = e2 / area; // edge(c, a, p)
+					float weight_c = e0 / area; // edge(a, b, p)
+					float z =
+						weight_a * va.fb_position.z
+						+ weight_b * vb.fb_position.z
+						+ weight_c * vc.fb_position.z;
+					frag.fb_position.z = z;
+					emit_fragment(frag);
+				}
+			}
+		}
 	} else if constexpr ((flags & PipelineMask_Interp) == Pipeline_Interp_Smooth) {
 		// A1T5: screen-space smooth triangles
 		// TODO: rasterize triangle (see block comment above this function).
 
 		// As a placeholder, here's code that calls the Flat interpolation version of the function:
 		//(remove this and replace it with a real solution)
-		Pipeline<PrimitiveType::Lines, P, (flags & ~PipelineMask_Interp) | Pipeline_Interp_Flat>::rasterize_triangle(va, vb, vc, emit_fragment);
+		int min_x = int(std::floor(std::min({a.x, b.x, c.x})));
+		int max_x = int(std::ceil (std::max({a.x, b.x, c.x})));
+		float winding = area > 0.0f ? 1 : -1;
+		int min_y = int(std::floor(std::min({a.y, b.y, c.y})));
+		int max_y = int(std::ceil (std::max({a.y, b.y, c.y})));
+		auto is_top_left = [winding](Vec2 const& start, Vec2 const& end) {
+			float dx = winding * (end.x - start.x);
+			float dy = winding * (end.y - start.y);
+
+			return dy < 0.0f                  // 左边
+				|| (dy == 0.0f && dx < 0.0f); // 顶边
+		};
+
+		bool include_ab = is_top_left(a, b);
+		bool include_bc = is_top_left(b, c);
+		bool include_ca = is_top_left(c, a);
+		for(int x = min_x; x < max_x; x++){
+			for (int y = min_y; y < max_y; y++){
+				Vec2 center{
+					float(x) + 0.5f,
+					float(y) + 0.5f
+				};
+				float e0 = edge(a, b, center);
+				float e1 = edge(b, c, center);
+				float e2 = edge(c, a, center);
+				// 保留原来的 e0、e1、e2，后面插值还要用。
+				// s 的正数统一表示内侧。
+				float s0 = winding * e0;
+				float s1 = winding * e1;
+				float s2 = winding * e2;
+
+				bool pass_ab = s0 > 0.0f || (s0 == 0.0f && include_ab);
+				bool pass_bc = s1 > 0.0f || (s1 == 0.0f && include_bc);
+				bool pass_ca = s2 > 0.0f || (s2 == 0.0f && include_ca);
+
+				bool inside = pass_ab && pass_bc && pass_ca;
+				if (inside){
+					Fragment frag;
+					frag.fb_position.x = center.x;
+					frag.fb_position.y = center.y;
+					frag.derivatives.fill(Vec2(0.0f, 0.0f));
+					float weight_a = e1 / area; // edge(b, c, p)
+					float weight_b = e2 / area; // edge(c, a, p)
+					float weight_c = e0 / area; // edge(a, b, p)
+					float z =
+						weight_a * va.fb_position.z
+						+ weight_b * vb.fb_position.z
+						+ weight_c * vc.fb_position.z;
+					frag.fb_position.z = z;
+					// 属性：从三个顶点混合，替换原来的整份复制
+					for (size_t i = 0; i < frag.attributes.size(); ++i) {
+						frag.attributes[i] =
+							weight_a * va.attributes[i]
+							+ weight_b * vb.attributes[i]
+							+ weight_c * vc.attributes[i];
+					}
+					for (size_t i = 0; i < frag.derivatives.size(); ++i) {
+						float here = attribute_at(center, i);
+						float right = attribute_at(Vec2{center.x + 1.0f, center.y}, i);
+						float top = attribute_at(Vec2{center.x, center.y + 1.0f}, i);
+						frag.derivatives[i] = Vec2{right - here, top - here};
+					}
+
+					emit_fragment(frag);
+				}
+			}
+		}
+
+		// Pipeline<PrimitiveType::Lines, P, (flags & ~PipelineMask_Interp) | Pipeline_Interp_Flat>::rasterize_triangle(va, vb, vc, emit_fragment);
 	} else if constexpr ((flags & PipelineMask_Interp) == Pipeline_Interp_Correct) {
 		// A1T5: perspective correct triangles
 		// TODO: rasterize triangle (block comment above this function).
 
 		// As a placeholder, here's code that calls the Screen-space interpolation function:
 		//(remove this and replace it with a real solution)
-		Pipeline<PrimitiveType::Lines, P, (flags & ~PipelineMask_Interp) | Pipeline_Interp_Smooth>::rasterize_triangle(va, vb, vc, emit_fragment);
+		// Pipeline<PrimitiveType::Lines, P, (flags & ~PipelineMask_Interp) | Pipeline_Interp_Smooth>::rasterize_triangle(va, vb, vc, emit_fragment);
+		int min_x = int(std::floor(std::min({a.x, b.x, c.x})));
+		int max_x = int(std::ceil (std::max({a.x, b.x, c.x})));
+		float winding = area > 0.0f ? 1 : -1;
+		int min_y = int(std::floor(std::min({a.y, b.y, c.y})));
+		int max_y = int(std::ceil (std::max({a.y, b.y, c.y})));
+		auto is_top_left = [winding](Vec2 const& start, Vec2 const& end) {
+			float dx = winding * (end.x - start.x);
+			float dy = winding * (end.y - start.y);
+
+			return dy < 0.0f                  // 左边
+				|| (dy == 0.0f && dx < 0.0f); // 顶边
+		};
+
+		bool include_ab = is_top_left(a, b);
+		bool include_bc = is_top_left(b, c);
+		bool include_ca = is_top_left(c, a);
+		for(int x = min_x; x < max_x; x++){
+			for (int y = min_y; y < max_y; y++){
+				Vec2 center{
+					float(x) + 0.5f,
+					float(y) + 0.5f
+				};
+				float e0 = edge(a, b, center);
+				float e1 = edge(b, c, center);
+				float e2 = edge(c, a, center);
+				// 保留原来的 e0、e1、e2，后面插值还要用。
+				// s 的正数统一表示内侧。
+				float s0 = winding * e0;
+				float s1 = winding * e1;
+				float s2 = winding * e2;
+
+				bool pass_ab = s0 > 0.0f || (s0 == 0.0f && include_ab);
+				bool pass_bc = s1 > 0.0f || (s1 == 0.0f && include_bc);
+				bool pass_ca = s2 > 0.0f || (s2 == 0.0f && include_ca);
+
+				bool inside = pass_ab && pass_bc && pass_ca;
+				if (inside){
+					Fragment frag;
+					frag.fb_position.x = center.x;
+					frag.fb_position.y = center.y;
+					frag.derivatives.fill(Vec2(0.0f, 0.0f));
+					float weight_a = e1 / area; // edge(b, c, p)
+					float weight_b = e2 / area; // edge(c, a, p)
+					float weight_c = e0 / area; // edge(a, b, p)
+					float denominator =
+						weight_a * va.inv_w
+						+ weight_b * vb.inv_w
+						+ weight_c * vc.inv_w;
+					float z =
+						weight_a * va.fb_position.z
+						+ weight_b * vb.fb_position.z
+						+ weight_c * vc.fb_position.z;
+					frag.fb_position.z = z;
+
+					// 属性：从三个顶点混合，替换原来的整份复制
+					for (size_t i = 0; i < frag.attributes.size(); ++i) {
+						frag.attributes[i] =
+							weight_a * va.attributes[i] * va.inv_w
+							+ weight_b * vb.attributes[i] * vb.inv_w
+							+ weight_c * vc.attributes[i] * vc.inv_w;
+						frag.attributes[i] /= denominator;
+					}
+					for (size_t i = 0; i < frag.derivatives.size(); ++i) {
+						float here = attribute_at(center, i);
+						float right = attribute_at(Vec2{center.x + 1.0f, center.y}, i);
+						float top = attribute_at(Vec2{center.x, center.y + 1.0f}, i);
+						frag.derivatives[i] = Vec2{right - here, top - here};
+					}
+
+					emit_fragment(frag);
+				}
+			}
+		}
 	}
 }
 

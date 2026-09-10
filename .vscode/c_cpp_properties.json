@@ -1,0 +1,17 @@
+{
+    "configurations": [
+        {
+            "name": "Mac",
+            "compilerPath": "/usr/bin/clang++",
+            "intelliSenseMode": "macos-clang-arm64",
+            "cppStandard": "c++17",
+            "includePath": [
+                "${workspaceFolder}/src",
+                "${workspaceFolder}/deps",
+                "${workspaceFolder}/nest-libs/macos/SDL2/include/SDL2"
+            ],
+            "defines": ["_THREAD_SAFE"]
+        }
+    ],
+    "version": 4
+}

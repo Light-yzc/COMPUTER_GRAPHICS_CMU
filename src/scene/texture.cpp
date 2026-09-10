@@ -25,16 +25,46 @@ Spectrum sample_nearest(HDR_Image const &image, Vec2 uv) {
 Spectrum sample_bilinear(HDR_Image const &image, Vec2 uv) {
 	// A1T6: sample_bilinear
 	//TODO: implement bilinear sampling strategy on texture 'image'
+	float x = image.w * std::clamp(uv.x, 0.0f, 1.0f) - 0.5f;
+	float y = image.h * std::clamp(uv.y, 0.0f, 1.0f) - 0.5f;
 
-	return sample_nearest(image, uv); //placeholder so image doesn't look blank
+	// Find the four neighboring texel centers.
+	int32_t ix = int32_t(std::floor(x));
+	int32_t iy = int32_t(std::floor(y));
+	int32_t ix_1 = ix + 1;
+	int32_t iy_1 = iy + 1;
+	// Compute weights before clamping the indices to the image edges.
+	float scale_x = x - ix;
+	float scale_y = y - iy;
+	ix = std::clamp(ix, 0, int32_t(image.w) - 1);
+	ix_1 = std::clamp(ix_1, 0, int32_t(image.w) - 1);
+	iy = std::clamp(iy, 0, int32_t(image.h) - 1);
+	iy_1 = std::clamp(iy_1, 0, int32_t(image.h) - 1);
+	Spectrum botton = (1 - scale_x) * image.at(ix, iy) + scale_x *image.at(ix_1, iy);
+	Spectrum top = (1 - scale_x) * image.at(ix, iy_1) + scale_x *image.at(ix_1, iy_1);
+	Spectrum res = (1 - scale_y) * botton + scale_y * top;
+	return res;
+	// return sample_nearest(image, uv); //placeholder so image doesn't look blank
 }
 
 
 Spectrum sample_trilinear(HDR_Image const &base, std::vector< HDR_Image > const &levels, Vec2 uv, float lod) {
 	// A1T6: sample_trilinear
 	//TODO: implement trilinear sampling strategy on using mip-map 'levels'
-
-	return sample_nearest(base, uv); //placeholder so image doesn't look blank
+	int max_level = int(levels.size());
+	lod = std::clamp(lod, 0.0f, float(max_level));
+	int l0 = int(std::floor(lod));
+	int l1 = std::min(l0 + 1, max_level);
+	float t = lod - l0;
+	auto image_at_level = [&](int level) -> HDR_Image const& {
+		if (level == 0) return base;
+		return levels[level - 1];
+	};
+	Spectrum l0_binlinear = sample_bilinear(image_at_level(l0), uv);
+	Spectrum l1_binlinear = sample_bilinear(image_at_level(l1), uv);
+	Spectrum out = (1 - t) * l0_binlinear + t * l1_binlinear;
+	return out;
+	// return sample_nearest(base, uv); //placeholder so image doesn't look blank
 }
 
 /*
@@ -87,7 +117,16 @@ void generate_mipmap(HDR_Image const &base, std::vector< HDR_Image > *levels_) {
 		//dst is half the size of src in each dimension:
 		assert(std::max(1u, src.w / 2u) == dst.w);
 		assert(std::max(1u, src.h / 2u) == dst.h);
-
+		for(uint32_t x = 0;  x < dst.w; x++){
+			for (uint32_t y = 0; y < dst.h; y++){
+				uint32_t sx = 2 * x;
+				uint32_t sy = 2 * y;
+				dst.at(x, y) = (0.25 * (
+					src.at(sx, sy) + src.at(sx + 1, sy) + src.at(sx,     sy + 1)
+          + src.at(sx + 1, sy + 1)
+				));
+			}
+		}
 		// A1T6: generate
 		//TODO: Write code to fill the levels of the mipmap hierarchy by downsampling
 
