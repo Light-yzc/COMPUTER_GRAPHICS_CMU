@@ -37,6 +37,28 @@ PT::Trace Sphere::hit(Ray ray) const {
     ret.position = Vec3{}; // where was the intersection?
     ret.normal = Vec3{};   // what was the surface normal at the intersection?
 	ret.uv = Vec2{}; 	   // what was the uv coordinates at the intersection? (you may find Sphere::uv to be useful)
+	float a = dot(ray.dir, ray.dir);
+	float b = 2.0f * dot(ray.point, ray.dir);
+	float c = dot(ray.point, ray.point) - radius * radius;
+	float delta = b * b - 4.0f * a * c;
+	if (delta < 0.0f) {
+    return ret; // 没有实根，ret.hit 保持 false
+}
+	float sqrt_del = std::sqrt(delta);
+	float t1 = (-b - sqrt_del) / (2 * a);
+	float t2 = (-b + sqrt_del) / (2 * a);
+	float t = t1;
+	if (t < ray.dist_bounds.x || t > ray.dist_bounds.y) {
+		t = t2;
+		if (t < ray.dist_bounds.x || t > ray.dist_bounds.y) {
+			return ret; // 两个交点都不在允许范围内
+		}
+	}
+	ret.hit = true;
+	ret.distance = t;
+	ret.position = ray.at(t);
+	ret.normal = ret.position.unit();
+	ret.uv = uv(ret.normal);
     return ret;
 }
 

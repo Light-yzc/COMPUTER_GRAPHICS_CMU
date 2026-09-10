@@ -331,8 +331,69 @@ std::optional<Halfedge_Mesh::FaceRef> Halfedge_Mesh::extrude_face(FaceRef f) {
  */
 std::optional<Halfedge_Mesh::EdgeRef> Halfedge_Mesh::flip_edge(EdgeRef e) {
 	//A2L1: Flip Edge
-	
-    return std::nullopt;
+	if (e->on_boundary()) return std::nullopt;
+
+	// Before: f0 = A -> B -> C -> ... -> A,
+	//         f1 = B -> A -> D -> ... -> B.
+	auto h = e->halfedge;
+	auto t = h->twin;
+	auto f0 = h->face;
+	auto f1 = t->face;
+	auto a = h->vertex;
+	auto b = t->vertex;
+	auto hn = h->next;
+	auto tn = t->next;
+	auto h_after = hn->next;
+	auto t_after = tn->next;
+	auto c = h_after->vertex;
+	auto d = t_after->vertex;
+
+	// Reject before changing anything. The old endpoints each lose an edge.
+	if (f0 == f1 || c == d || a->degree() < 3 || b->degree() < 3) {
+		return std::nullopt;
+	}
+
+	// Find predecessors, and ensure the new faces will not repeat a vertex.
+	auto hp = h;
+	do {
+		if (hp->vertex == d) return std::nullopt;
+		hp = hp->next;
+	} while (hp->next != h);
+	if (hp->vertex == d) return std::nullopt;
+
+	auto tp = t;
+	do {
+		if (tp->vertex == c) return std::nullopt;
+		tp = tp->next;
+	} while (tp->next != t);
+	if (tp->vertex == c) return std::nullopt;
+
+	// Do not introduce a second edge between C and D. Walk only C's star.
+	auto around = c->halfedge;
+	do {
+		if (around->twin->vertex == d) return std::nullopt;
+		around = around->twin->next;
+	} while (around != c->halfedge);
+
+	// After: f0 = D -> C -> ... -> A -> D,
+	//        f1 = C -> D -> ... -> B -> C.
+	h->vertex = d;
+	t->vertex = c;
+	h->next = h_after;
+	hp->next = tn;
+	tn->next = h;
+	t->next = t_after;
+	tp->next = hn;
+	hn->next = t;
+
+	tn->face = f0;
+	hn->face = f1;
+	f0->halfedge = h;
+	f1->halfedge = t;
+	a->halfedge = tn;
+	b->halfedge = hn;
+
+	return e;
 }
 
 

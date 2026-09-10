@@ -1,14 +1,17 @@
 {
     "configurations": [
         {
-            "name": "Mac",
-            "compilerPath": "/usr/bin/clang++",
-            "intelliSenseMode": "macos-clang-arm64",
+            "name": "Windows (Scotty3D)",
+            "compilerPath": "E:/Visual Studio/BuildTools/VC/Tools/MSVC/14.44.35207/bin/Hostx64/x64/cl.exe",
+            "intelliSenseMode": "windows-msvc-x64",
             "cppStandard": "c++17",
             "includePath": [
                 "${workspaceFolder}/src",
                 "${workspaceFolder}/deps",
-                "${workspaceFolder}/nest-libs/macos/SDL2/include/SDL2"
+                "${workspaceFolder}/nest-libs/windows/SDL2/include",
+                "E:/SDKs/WindowsSDK/10.0.26100.9169/base/c/Include/10.0.26100.0/ucrt",
+                "E:/SDKs/WindowsSDK/10.0.26100.9169/base/c/Include/10.0.26100.0/shared",
+                "E:/SDKs/WindowsSDK/10.0.26100.9169/base/c/Include/10.0.26100.0/um"
             ],
             "defines": ["_THREAD_SAFE"]
         }

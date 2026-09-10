@@ -27,11 +27,21 @@ std::pair<Ray, float> Camera::sample_ray(RNG &rng, uint32_t px, uint32_t py) {
 
 	//TODO: Transform from sensor pixels into world position on the sensor plane
 	(void)sensor_pixel;
-
+	float h = 2 * std::tan(Radians(vertical_fov / 2)) * 1;
+	float w = h * aspect_ratio;
+	float u = sensor_pixel.x / film.width;
+	float v = sensor_pixel.y / film.height;
+	float x = (u - 0.5) * w;
+	float y = (v - 0.5) * h;
+	Vec3 res;
+	res.x = x * focal_dist;
+	res.y = y * focal_dist;
+	res.z = -1;
+	Vec3 canemra = Vec3((rng.unit() - 0.5f) * aperture_size, (rng.unit() - 0.5f) * aperture_size, 0.0);
 	//Build ray:
 	Ray ray;
 	ray.point = Vec3(); //ray should start at the origin
-	ray.dir = Vec3(0,0,-1); //TODO: compute from sensor plane position
+	ray.dir = canemra.unit() - res.unit(); //TODO: compute from sensor plane position
 	ray.depth = film.max_ray_depth; //rays should, by default, go as deep as the max depth parameter allows
 	
    	return {ray, offset_pdf};

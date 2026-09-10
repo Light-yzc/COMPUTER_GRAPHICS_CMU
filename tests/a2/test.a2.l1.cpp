@@ -1,6 +1,20 @@
 #include "test.h"
 #include "geometry/halfedge.h"
 
+Test test_a2_l1_flip_edge_existing_diagonal("a2.l1.flip_edge.edge.existing_diagonal", []() {
+	// Every pair of vertices in a tetrahedron already has an edge.
+	Halfedge_Mesh mesh = Halfedge_Mesh::from_indexed_faces({
+		Vec3(0, 0, 0), Vec3(1, 0, 0), Vec3(0, 1, 0), Vec3(0, 0, 1)
+	}, {{0, 2, 1}, {0, 1, 3}, {1, 2, 3}, {2, 0, 3}});
+	auto before = mesh.copy();
+	if (mesh.flip_edge(mesh.edges.begin())) {
+		throw Test::error("Should reject an existing diagonal.");
+	}
+	if (auto difference = Test::differs(mesh, before, Test::CheckAllBits)) {
+		throw Test::error("Rejected flip changed the mesh: " + *difference);
+	}
+});
+
 static void expect_flip(Halfedge_Mesh &mesh, Halfedge_Mesh::EdgeRef edge, Halfedge_Mesh const &after) {
 	if (auto ret = mesh.flip_edge(edge)) {
 		if (auto msg = mesh.validate()) {
@@ -18,6 +32,16 @@ static void expect_flip(Halfedge_Mesh &mesh, Halfedge_Mesh::EdgeRef edge, Halfed
 		throw Test::error("flip_edge rejected operation!");
 	}
 }
+
+Test test_a2_l1_flip_edge_triangles("a2.l1.flip_edge.basic.triangles", []() {
+	std::vector<Vec3> vertices = {
+		Vec3(0, 0, 0), Vec3(1, 0, 0), Vec3(1, 1, 0), Vec3(0, 1, 0)
+	};
+	Halfedge_Mesh mesh = Halfedge_Mesh::from_indexed_faces(vertices, {{0, 1, 2}, {0, 2, 3}});
+	auto edge = mesh.halfedges.begin()->next->next->edge;
+	Halfedge_Mesh after = Halfedge_Mesh::from_indexed_faces(vertices, {{0, 1, 3}, {1, 2, 3}});
+	expect_flip(mesh, edge, after);
+});
 
 /*
 BASIC CASE
