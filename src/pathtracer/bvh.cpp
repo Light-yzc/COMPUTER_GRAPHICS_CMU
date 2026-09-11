@@ -22,6 +22,8 @@ struct SAHBucketData {
 };
 
 template<typename Primitive>
+
+
 void BVH<Primitive>::build(std::vector<Primitive>&& prims, size_t max_leaf_size) {
 	//A3T3 - build a bvh
 
@@ -33,7 +35,34 @@ void BVH<Primitive>::build(std::vector<Primitive>&& prims, size_t max_leaf_size)
     // size configuration.
 
 	//TODO
+	root_idx = 0;
+	if (primitives.empty()) return;
 
+	BBox box;
+	for (const auto& primitive : primitives) {
+		box.enclose(primitive.bbox());
+	}
+
+	build_node = [&](size_t start, size_t count) -> size_t {
+		BBox box;
+		for (size_t i = start; i < start + count; i++) {
+			box.enclose(primitives[i].bbox());
+		}
+    	size_t node_idx = new_node(box, start, count, 0, 0);
+		if (count <= max_leaf_size  || count <= 1){
+			return node_idx;
+		}
+		size_t left = count / 2;
+		size_t right = count - left;
+
+		size_t left_idx = build_node(start, left);
+		size_t right_idx = build_node(start + left, right);
+
+		nodes[node_idx].l = left_idx;
+		nodes[node_idx].r = right_idx;
+		return node_idx;
+	}
+	root_idx = build_node(0, primitives.size());
 }
 
 template<typename Primitive> Trace BVH<Primitive>::hit(const Ray& ray) const {
@@ -48,11 +77,48 @@ template<typename Primitive> Trace BVH<Primitive>::hit(const Ray& ray) const {
 
 	//TODO: replace this code with a more efficient traversal:
     Trace ret;
-    for(const Primitive& prim : primitives) {
-        Trace hit = prim.hit(ray);
-        ret = Trace::min(ret, hit);
-    }
-    return ret;
+    // for(const Primitive& prim : primitives) {
+    //     Trace hit = prim.hit(ray);
+    //     ret = Trace::min(ret, hit);
+    // }
+	if (nodes.empty()) {
+		return Trace{};
+	}
+
+	std::function<Trace(size_t)> hit_node;
+
+	hit_node = [&](size_t node_idx) -> Trace {
+		const auto& node = nodes[node_idx];
+
+		// 1. 先判断光线能不能碰到这个盒子。
+		Vec2 times = ray.dist_bounds;
+
+		if (!node.bbox.hit(ray, times)) {
+			return Trace{};
+		}
+
+		// 2. 叶子：检查它包含的实际物体。
+		if (node.is_leaf()) {
+			Trace closest;
+
+			for (size_t i = node.start;
+				i < node.start + node.size;
+				++i) {
+				Trace result = primitives[i].hit(ray);
+				closest = Trace::min(closest, result);
+			}
+
+			return closest;
+		}
+
+		// 3. 非叶子：检查左右子树。
+		Trace left = hit_node(node.l);
+		Trace right = hit_node(node.r);
+
+		return Trace::min(left, right);
+	};
+
+	return hit_node(root_idx);
 }
 
 template<typename Primitive>
