@@ -42,7 +42,45 @@ Trace Triangle::hit(const Ray& ray) const {
                            // (this should be interpolated between the three vertex normals)
 	ret.uv = Vec2{};	   // What was the uv associated with the point of intersection?
 						   // (this should be interpolated between the three vertex uvs)
+    // return ret;
+	Vec3 s = ray.point - v_0.position;
+	Vec3 e1 = v_1.position - v_0.position;
+	Vec3 e2 = v_2.position - v_0.position;
+	Vec3 p = cross(ray.dir, e2);
+	float det = dot(e1, p);
+	if (std::abs(det) < 1e-8f){
+		return ret;
+	}
+	float u = dot(s, p) / det;
+
+	if (u < 0.0f || u > 1.0f) {
+		return ret;
+	}
+
+	Vec3 q = cross(s, e1);
+	float v = dot(ray.dir, q) / det;
+	float t = dot(e2, q) / det;
+	if (v < 0.0f || u + v > 1.0f) {
     return ret;
+	}
+	if (t < ray.dist_bounds.x || t > ray.dist_bounds.y) {
+		return ret;
+	}
+	float w = 1 - u - v;
+	ret.hit = true;
+	ret.distance = t;
+	ret.position = ray.at(t);
+	ret.normal = (
+		w * v_0.normal +
+		u * v_1.normal +
+		v * v_2.normal
+	).unit();
+	ret.uv =
+		w * v_0.uv +
+		u * v_1.uv +
+		v * v_2.uv;
+
+	return ret;
 }
 
 Triangle::Triangle(Tri_Mesh_Vert* verts, uint32_t v0, uint32_t v1, uint32_t v2)
