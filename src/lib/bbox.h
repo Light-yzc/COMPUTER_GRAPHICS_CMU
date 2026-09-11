@@ -85,8 +85,16 @@ struct BBox {
 		// If the ray intersected the bounding box within the range given by
 		// [times.x,times.y], update times with the new intersection times.
 		// This means at least one of tmin and tmax must be within the range
-
-		return false;
+		float tx_min = (this->min.x - ray.point.x) / ray.dir.x;
+		float tx_max = (this->max.x - ray.point.x) / ray.dir.x;
+		float ty_min = (this->min.y - ray.point.y) / ray.dir.y;
+		float ty_max = (this->max.y - ray.point.y) / ray.dir.y;
+		float tz_min = (this->min.z - ray.point.z) / ray.dir.z;
+		float tz_max = (this->max.z - ray.point.z) / ray.dir.z;
+		float enter = std::max({tx_min, ty_min, tz_min});
+		float exit  = std::min({tx_max,  ty_max,  tz_max});
+		if (enter > exit) return false; else return true;
+		// return false;
 	}
 
 	/// Get the eight corner points of the bounding box

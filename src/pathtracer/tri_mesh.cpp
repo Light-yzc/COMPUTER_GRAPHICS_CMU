@@ -15,7 +15,18 @@ BBox Triangle::bbox() const {
     // Beware of flat/zero-volume boxes! You may need to
     // account for that here, or later on in BBox::hit.
 
+	Vec3 a = vertex_list[v0].position;
+	Vec3 b = vertex_list[v1].position;
+	Vec3 c = vertex_list[v2].position;
     BBox box;
+	box.min.x = std::min({a.x, b.x, c.x});
+	box.min.y = std::min({a.y, b.y, c.y});
+	box.min.z = std::min({a.z, b.z, c.z});
+
+	box.max.x = std::max({a.x, b.x, c.x});
+	box.max.y = std::max({a.y, b.y, c.y});
+	box.max.z = std::max({a.z, b.z, c.z});
+	
     return box;
 }
 
