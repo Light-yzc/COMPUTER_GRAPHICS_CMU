@@ -3,7 +3,9 @@
 #include "aggregate.h"
 #include "instance.h"
 #include "tri_mesh.h"
-
+#include <functional>
+#include <algorithm>
+#include <limits>
 #include <stack>
 
 namespace PT {
@@ -42,18 +44,101 @@ void BVH<Primitive>::build(std::vector<Primitive>&& prims, size_t max_leaf_size)
 	for (const auto& primitive : primitives) {
 		box.enclose(primitive.bbox());
 	}
-
+	std::function<size_t(size_t, size_t)> build_node;
 	build_node = [&](size_t start, size_t count) -> size_t {
 		BBox box;
-		for (size_t i = start; i < start + count; i++) {
+		for (size_t i = start; i < start + count; ++i) {
 			box.enclose(primitives[i].bbox());
 		}
-    	size_t node_idx = new_node(box, start, count, 0, 0);
-		if (count <= max_leaf_size  || count <= 1){
-			return node_idx;
+		size_t node_idx = new_node(box, start, count, 0, 0);
+		if (count <= max_leaf_size || count <= 1) return node_idx;
+
+		BBox centers;
+		for (size_t i = start; i < start + count; i++) {
+			centers.enclose(primitives[i].bbox().center());
 		}
-		size_t left = count / 2;
-		size_t right = count - left;
+		float best_cost = std::numeric_limits<float>::infinity();
+		int best_axis = -1;
+		float best_position = 0.0f;
+
+// 2. 分别尝试沿 X、Y、Z 切
+for (int axis = 0; axis < 3; ++axis) {
+    float lo = centers.min[axis];
+    float hi = centers.max[axis];
+
+    // 所有中心在这一轴上重合，没法按位置分开
+    if (lo == hi) continue;
+
+    // 在中心范围内部，尝试 15 个切割位置
+    for (int k = 1; k < 16; ++k) {
+        float position = lo + (hi - lo) * (float(k) / 16.0f);
+
+        BBox left_box;
+        BBox right_box;
+        size_t left_count = 0;
+        size_t right_count = 0;
+
+        // 3. 根据中心在哪边，把物体归入左右组
+        for (size_t i = start; i < start + count; ++i) {
+            BBox primitive_box = primitives[i].bbox();
+
+            if (primitive_box.center()[axis] < position) {
+                left_box.enclose(primitive_box);
+                ++left_count;
+            } else {
+                right_box.enclose(primitive_box);
+                ++right_count;
+            }
+        }
+
+        // 不接受其中一边为空的切法
+        if (left_count == 0 || right_count == 0) continue;
+
+        // 4. 比较 SAH 成本：面积 × 物体数量
+        float cost =
+            left_box.surface_area() * float(left_count) +
+            right_box.surface_area() * float(right_count);
+
+        if (cost < best_cost) {
+            best_cost = cost;
+            best_axis = axis;
+            best_position = position;
+			}
+		}
+	}
+
+	// 5. 按最佳切法，真正重新排列 primitives
+	size_t left = count / 2; // 找不到有效切法时，回退到按数量分半
+
+	if (best_axis != -1) {
+		auto begin = primitives.begin() + start;
+		auto end = begin + count;
+
+		auto middle = std::partition(
+			begin, end,
+			[&](const Primitive& primitive) {
+				return primitive.bbox().center()[best_axis] < best_position;
+			}
+		);
+
+		size_t split_count = size_t(middle - begin);
+
+		if (split_count > 0 && split_count < count) {
+			left = split_count;
+		}
+	}
+
+	size_t right = count - left;
+		// BBox box;
+		// for (size_t i = start; i < start + count; i++) {
+		// 	box.enclose(primitives[i].bbox());
+		// }
+    	// size_t node_idx = new_node(box, start, count, 0, 0);
+		// if (count <= max_leaf_size  || count <= 1){
+		// 	return node_idx;
+		// }
+		// size_t left = count / 2;
+		// size_t right = count - left;
 
 		size_t left_idx = build_node(start, left);
 		size_t right_idx = build_node(start + left, right);
@@ -61,7 +146,7 @@ void BVH<Primitive>::build(std::vector<Primitive>&& prims, size_t max_leaf_size)
 		nodes[node_idx].l = left_idx;
 		nodes[node_idx].r = right_idx;
 		return node_idx;
-	}
+	};
 	root_idx = build_node(0, primitives.size());
 }
 

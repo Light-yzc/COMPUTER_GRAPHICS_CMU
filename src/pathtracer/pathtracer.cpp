@@ -8,8 +8,8 @@
 
 namespace PT {
 
-constexpr bool SAMPLE_AREA_LIGHTS = true;
-constexpr bool RENDER_NORMALS = true;
+constexpr bool SAMPLE_AREA_LIGHTS = false;
+constexpr bool RENDER_NORMALS = false;
 constexpr bool LOG_CAMERA_RAYS = true;
 constexpr bool LOG_AREA_LIGHT_RAYS = false;
 static thread_local RNG log_rng(0x15462662); //separate RNG for logging a fraction of rays to avoid changing result when logging enabled
@@ -27,16 +27,26 @@ Spectrum Pathtracer::sample_direct_lighting_task4(RNG &rng, const Shading_Info& 
     Spectrum radiance = sum_delta_lights(hit);
 
 	//TODO: ask hit.bsdf to sample an in direction that would scatter out along hit.out_dir
+	auto in_dir = hit.bsdf.scatter(rng, hit.out_dir, hit.uv);
 
 	//TODO: rotate that direction into world coordinates
+	auto norm_in_dir = hit.object_to_world.rotate(in_dir.direction);
 
 	//TODO: construct a ray travelling in that direction
 	// NOTE: because we want emitted light only, can use depth = 0 for the ray
-
+	Ray next_ray(hit.pos, norm_in_dir);
+	next_ray.depth = 0;
+	next_ray.dist_bounds.x = 1e-4f;
 	//TODO: trace() the ray to get the emitted light (first part of the return value)
+	auto [emissive, reflected] = trace(rng, next_ray);
 
 	//TODO: weight properly depending on the probability of the sampled scattering direction and add to radiance
-
+	float pdf = hit.bsdf.pdf(hit.out_dir, in_dir.direction);
+	if (pdf > 0.0f) {
+	radiance += emissive * in_dir.attenuation / pdf;
+	} else {
+		radiance += emissive * in_dir.attenuation;
+	}
 	return radiance;
 }
 
@@ -65,17 +75,25 @@ Spectrum Pathtracer::sample_indirect_lighting(RNG &rng, const Shading_Info& hit)
 	//NOTE: this function and sample_direct_lighting_task4() perform very similar tasks.
 
 	//TODO: ask hit.bsdf to sample an in direction that would scatter out along hit.out_dir
-
+	auto in_dir = hit.bsdf.scatter(rng, hit.out_dir, hit.uv);
 	//TODO: rotate that direction into world coordinates
-
+	auto norm_in_dir = hit.object_to_world.rotate(in_dir.direction);
 	//TODO: construct a ray travelling in that direction
 	// NOTE: be sure to reduce the ray depth! otherwise infinite recursion is possible
-
+	Ray next_ray(hit.pos, norm_in_dir);
+	next_ray.depth = hit.depth - 1;
+	next_ray.dist_bounds.x = 1e-4f;
 	//TODO: trace() the ray to get the reflected light (the second part of the return value)
-
+	auto [emissive, reflected] = trace(rng, next_ray);
 	//TODO: weight properly depending on the probability of the sampled scattering direction and set radiance
 
 	Spectrum radiance;
+	float pdf = hit.bsdf.pdf(hit.out_dir, in_dir.direction);
+	if (pdf > 0.0f) {
+	radiance = reflected * in_dir.attenuation / pdf;
+	} else{
+		radiance = reflected * in_dir.attenuation;
+	}
     return radiance;
 }
 

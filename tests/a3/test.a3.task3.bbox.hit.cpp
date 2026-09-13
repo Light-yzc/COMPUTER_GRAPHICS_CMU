@@ -1,6 +1,28 @@
 #include "test.h"
 #include "lib/mathlib.h"
 
+Test test_a3_task3_bbox_hit_negative("a3.task3.bbox.hit.negative_direction", []() {
+    BBox box(Vec3(0.0f), Vec3(1.0f));
+    Ray ray(Vec3(2.0f, 0.5f, 0.5f), Vec3(-1.0f, 0.0f, 0.0f));
+    Vec2 times(0.0f, 10.0f);
+    if (!box.hit(ray, times) || times.x != 1.0f || times.y != 2.0f)
+        throw Test::error("Negative direction must enter at 1 and exit at 2.");
+    times = Vec2(1.25f, 1.75f);
+    if (!box.hit(ray, times) || times.x != 1.25f || times.y != 1.75f)
+        throw Test::error("Intersection must preserve a contained input interval.");
+});
+
+Test test_a3_task3_bbox_hit_parallel("a3.task3.bbox.hit.parallel_boundary", []() {
+    BBox box(Vec3(0.0f), Vec3(1.0f));
+    Vec2 times(0.0f, 10.0f);
+    if (!box.hit(Ray(Vec3(0.0f, 0.5f, -1.0f), Vec3(0, 0, 1)), times)
+        || times.x != 1.0f || times.y != 2.0f)
+        throw Test::error("Parallel ray on the boundary should hit without NaNs.");
+    times = Vec2(0.0f, 10.0f);
+    if (box.hit(Ray(Vec3(-0.1f, 0.5f, -1.0f), Vec3(0, 0, 1)), times))
+        throw Test::error("Parallel ray outside the slab should miss.");
+});
+
 // Function to test if a ray we have intersects a bbox constructed from enclosing a vector of vertices
 static bool try_intersect(std::vector<Vec3>& verts, Ray ray, Vec2& times) {
 	BBox bbox;

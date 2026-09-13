@@ -10,8 +10,9 @@ Vec3 reflect(Vec3 dir) {
     // Return direction to incoming light that would be
 	// reflected out in direction dir from surface
 	// with normal (0,1,0)
-
-    return Vec3{};
+	
+    // return Vec3{};
+	return Vec3(-dir.x, dir.y, -dir.z);
 }
 
 Vec3 refract(Vec3 out_dir, float index_of_refraction, bool& was_internal) {
@@ -23,16 +24,40 @@ Vec3 refract(Vec3 out_dir, float index_of_refraction, bool& was_internal) {
 	// and false otherwise.
 
 	// The surface normal is (0,1,0)
+	float eta = out_dir.y > 0 ? 1 / index_of_refraction : index_of_refraction;
+	// 2. 求入射角的 cos 和 sin
+    float cos1 = std::clamp(std::abs(out_dir.y), 0.0f, 1.0f);
+    float sin1 = std::sqrt(1.0f - cos1 * cos1);
+	float sin2 = eta * sin1;
+	// sin 不可能大于 1：发生全内反射
+    if (sin2 > 1.0f) {
+        was_internal = true;
+        return Vec3{};
+    }
+	was_internal = false;
+	float cos2 = std::sqrt(1 - sin2 * sin2);
+	// 5. 确定水平方向，并让水平分量的总长度等于 sin2
+    Vec3 horizontal(-out_dir.x, 0.0f, -out_dir.z);
 
-	return Vec3{};
+    if (horizontal.norm_squared() > 0.0f) {
+        horizontal = horizontal.unit() * sin2;
+    }
+
+    // 6. 进入材质朝下，离开材质朝上
+    float y = out_dir.y > 0  ? -cos2 : cos2;
+
+    return Vec3(horizontal.x, y, horizontal.z);
 }
 
 float schlick(Vec3 in_dir, float index_of_refraction) {
 	//A3T5 Materials - Schlick's approximation helper
 
 	// Implement Schlick's approximation of the Fresnel reflection factor.
-
-	return 0.0f;
+	float f0 = (1 - index_of_refraction) / (1 + index_of_refraction);
+	f0 = f0 * f0;
+	float cosine = std::clamp(std::abs(in_dir.y), 0.0f, 1.0f);
+    float x = 1.0f - cosine;
+    return f0 + (1.0f - f0) * x * x * x * x * x;	
 }
 
 Spectrum Lambertian::evaluate(Vec3 out, Vec3 in, Vec2 uv) const {
@@ -41,8 +66,9 @@ Spectrum Lambertian::evaluate(Vec3 out, Vec3 in, Vec2 uv) const {
     // Compute the ratio of outgoing/incoming radiance when light from in_dir
     // is reflected through out_dir: (albedo / PI_F) * cos(theta).
     // Note that for Scotty3D, y is the 'up' direction.
-
-    return Spectrum{};
+	Spectrum color = albedo.lock()->evaluate(uv);
+	float cosine = std::max(0.0f, in.y);
+    return color * (cosine / PI_F);
 }
 
 Scatter Lambertian::scatter(RNG &rng, Vec3 out, Vec2 uv) const {
@@ -53,10 +79,10 @@ Scatter Lambertian::scatter(RNG &rng, Vec3 out, Vec2 uv) const {
 
 	Scatter ret;
 	//TODO: sample the direction the light was scatter from from a cosine-weighted hemisphere distribution:
-	ret.direction = Vec3{};
+	ret.direction = sampler.sample(rng);
 
 	//TODO: compute the attenuation of the light using Lambertian::evaluate():
-	ret.attenuation = Spectrum{};
+	ret.attenuation = evaluate(out, ret.direction, uv);
 
 	return ret;
 }
@@ -66,7 +92,7 @@ float Lambertian::pdf(Vec3 out, Vec3 in) const {
     // Compute the PDF for sampling in_dir from the cosine-weighted hemisphere distribution.
 	[[maybe_unused]] Samplers::Hemisphere::Cosine sampler; //this might be handy!
 
-    return 0.0f;
+    return sampler.pdf(in);
 }
 
 Spectrum Lambertian::emission(Vec2 uv) const {
@@ -93,8 +119,8 @@ Scatter Mirror::scatter(RNG &rng, Vec3 out, Vec2 uv) const {
 	// Similar to albedo, reflectance represents the ratio of incoming light to reflected light
 
     Scatter ret;
-    ret.direction = Vec3();
-    ret.attenuation = Spectrum{};
+    ret.direction = reflect(out);
+    ret.attenuation = reflectance.lock()->evaluate(uv);
     return ret;
 }
 
@@ -126,10 +152,19 @@ Scatter Refract::scatter(RNG &rng, Vec3 out, Vec2 uv) const {
 	// Don't forget that this is a discrete material!
 	// For attenuation, be sure to take a look at the Specular Transimission section of the PBRT textbook for a derivation
 	//  You do not need to scale by the Fresnel Coefficient - you'll only need to account for the correct ratio of indices of refraction
+    bool was_internal = false;
 
     Scatter ret;
-    ret.direction = Vec3();
-    ret.attenuation = Spectrum{};
+    ret.direction = refract(out, ior, was_internal);
+	Spectrum color = transmittance.lock()->evaluate(uv);
+	if (was_internal) {
+		ret.direction = reflect(out);
+		ret.attenuation = color;
+	}
+ 	else {
+        float eta = out.y > 0.0f ? 1.0f / ior : ior;
+        ret.attenuation = color * (eta * eta);
+    }
     return ret;
 }
 
@@ -179,9 +214,26 @@ Scatter Glass::scatter(RNG &rng, Vec3 out, Vec2 uv) const {
 	//  You do not need to scale by the Fresnel Coefficient - you'll only need to account for the correct ratio of indices of refraction
 
     Scatter ret;
-    ret.direction = Vec3();
-    ret.attenuation = Spectrum{};
-    return ret;
+	float probs = schlick(out, ior);
+	if (rng.coin_flip(probs)) {
+		ret.direction = reflect(out);
+		ret.attenuation = reflectance.lock()->evaluate(uv);
+		return ret;
+	} else {
+		bool was_internal = false;
+
+		ret.direction = refract(out, ior, was_internal);
+		if (was_internal) {
+			ret.direction = reflect(out);
+			ret.attenuation = reflectance.lock()->evaluate(uv);
+		} else {
+			float eta = out.y > 0.0f ? 1.0f / ior : ior;
+			ret.attenuation =
+				transmittance.lock()->evaluate(uv) * eta * eta;
+		}
+		return ret;
+	}
+
 }
 
 float Glass::pdf(Vec3 out, Vec3 in) const {

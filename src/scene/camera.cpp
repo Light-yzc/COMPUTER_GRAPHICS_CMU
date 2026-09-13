@@ -36,11 +36,11 @@ std::pair<Ray, float> Camera::sample_ray(RNG &rng, uint32_t px, uint32_t py) {
 	Vec3 res;
 	res.x = x * focal_dist;
 	res.y = y * focal_dist;
-	res.z = -1;
+	res.z = -focal_dist;
 	Vec3 canemra = Vec3((rng.unit() - 0.5f) * aperture_size, (rng.unit() - 0.5f) * aperture_size, 0.0);
 	//Build ray:
 	Ray ray;
-	ray.point = Vec3(); //ray should start at the origin
+	ray.point = canemra;  // 你目前仍是原点
 	ray.dir = (res - canemra).unit(); //TODO: compute from sensor plane position
 	ray.depth = film.max_ray_depth; //rays should, by default, go as deep as the max depth parameter allows
 	

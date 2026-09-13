@@ -85,15 +85,24 @@ struct BBox {
 		// If the ray intersected the bounding box within the range given by
 		// [times.x,times.y], update times with the new intersection times.
 		// This means at least one of tmin and tmax must be within the range
-		float tx_min = (this->min.x - ray.point.x) / ray.dir.x;
-		float tx_max = (this->max.x - ray.point.x) / ray.dir.x;
-		float ty_min = (this->min.y - ray.point.y) / ray.dir.y;
-		float ty_max = (this->max.y - ray.point.y) / ray.dir.y;
-		float tz_min = (this->min.z - ray.point.z) / ray.dir.z;
-		float tz_max = (this->max.z - ray.point.z) / ray.dir.z;
-		float enter = std::max({tx_min, ty_min, tz_min});
-		float exit  = std::min({tx_max,  ty_max,  tz_max});
-		if (enter > exit) return false; else return true;
+		if (empty() || times.x > times.y) return false;
+		float enter = times.x;
+		float exit = times.y;
+		for (int axis = 0; axis < 3; ++axis) {
+			if (ray.dir[axis] == 0.0f) {
+				if (ray.point[axis] < min[axis] || ray.point[axis] > max[axis]) return false;
+				continue;
+			}
+			float t0 = (min[axis] - ray.point[axis]) / ray.dir[axis];
+			float t1 = (max[axis] - ray.point[axis]) / ray.dir[axis];
+			if (t0 > t1) std::swap(t0, t1);
+			enter = std::max(enter, t0);
+			exit = std::min(exit, t1);
+			if (enter > exit) return false;
+		}
+
+		times = Vec2(enter, exit);
+		return true;
 		// return false;
 	}
 
